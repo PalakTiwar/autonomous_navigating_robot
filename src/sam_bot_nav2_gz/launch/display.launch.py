@@ -38,11 +38,6 @@ def generate_launch_description():
     gz_verbosity = LaunchConfiguration("gz_verbosity")
     run_headless = LaunchConfiguration("run_headless")
     world_file_name = LaunchConfiguration("world_file")
-    robot_controllers_config = PathJoinSubstitution([
-        FindPackageShare("sam_bot_nav2_gz"), # <-- THIS IS WHERE YOUR PACKAGE NAME COMES IN
-        "config",
-        "robot_controllers.yaml"
-    ])
     gz_models_path = ":".join([pkg_share, os.path.join(pkg_share, "models")])
     #gz_models_path = os.path.join(pkg_share, "models")
     world_path = PathJoinSubstitution([pkg_share, "world", world_file_name])
@@ -51,20 +46,8 @@ def generate_launch_description():
         package="robot_state_publisher",
         executable="robot_state_publisher",
         parameters=[
-            {"robot_description": Command(["xacro ", LaunchConfiguration("model")]),
-             'use_sim_time': use_sim_time},
+            {"robot_description": Command(["xacro ", LaunchConfiguration("model")])}
         ],
-    )
-    
-     # Controller Manager Node
-    # This node loads the robot_controllers.yaml and makes controllers available
-    controller_manager_node = Node(
-        package='controller_manager',
-        executable='ros2_control_node',
-        parameters=[robot_controllers_config, {'use_sim_time': use_sim_time}],
-        output='screen',
-        emulate_tty=True, # Recommended for better output in a terminal
-        arguments=['--ros-args', '--log-level', log_level],
     )
 
     rviz_node = Node(
@@ -74,7 +57,6 @@ def generate_launch_description():
         name="rviz2",
         output="screen",
         arguments=["-d", LaunchConfiguration("rvizconfig")],
-        parameters=[{'use_sim_time': use_sim_time}],
     )
 
     # Localize using odometry and IMU data. 
@@ -128,20 +110,14 @@ def generate_launch_description():
             "-topic",
             "robot_description",
             "-z",
-            "1.0", #leave it as it is
+            "1.0",
             "-x",
-            "-3.0",# x here
-            "-y",
-	    "4.5",# y here
-	    "-Y",   # <--- ADDED: Yaw argument (rotation around Z-axis)
-            "0.0",
+            "-2.0",
             "--ros-args",
             "--log-level",
             log_level,
         ],
-        parameters=[
-    {"use_sim_time": use_sim_time},
-],
+        parameters=[{"use_sim_time": use_sim_time}],
     )
 
     bridge = Node(
@@ -159,24 +135,7 @@ def generate_launch_description():
         output="screen",
     )
 
-    '''controller_manager_node = Node(
-        package='controller_manager',
-        executable='ros2_control_node',
-        parameters=[
-    PathJoinSubstitution([
-        FindPackageShare("sam_bot_nav2_gz"),
-        "config",
-        "brush_controllers.yaml"
-    ]),
-    {'use_sim_time': use_sim_time}
-],
- # Pass your controller config here
-        output='screen',
-        emulate_tty=True, # Recommended for better output in a terminal
-        arguments=['--ros-args', '--log-level', log_level],
-    )'''
-    
-    load_joint_state_broadcaster = ExecuteProcess(
+    load_joint_state_controller = ExecuteProcess(
         name="activate_joint_state_broadcaster",
         cmd=[
             "ros2",
@@ -189,18 +148,8 @@ def generate_launch_description():
         shell=False,
         output="screen",
     )
-     
-    load_soft_brush_controller = ExecuteProcess(
-    cmd=["ros2", "control", "load_controller", "--set-state", "active", "soft_brush_controller"],
-    output="screen"
-    )
 
-    load_hard_brush_controller = ExecuteProcess(
-    cmd=["ros2", "control", "load_controller", "--set-state", "active", "hard_brush_controller"],
-    output="screen"
-    )
-    
-    load_diff_drive_base_controller = ExecuteProcess(
+    load_joint_trajectory_controller = ExecuteProcess(
         name="activate_diff_drive_base_controller",
         cmd=[
             "ros2",
@@ -297,30 +246,21 @@ def generate_launch_description():
             ),
             bridge,
             robot_state_publisher_node,
-            controller_manager_node,
             spawn_entity,
             robot_localization_node,
             rviz_node,
             RegisterEventHandler(
                 event_handler=OnProcessExit(
                     target_action=spawn_entity,
-                    on_exit=[load_joint_state_broadcaster],
+                    on_exit=[load_joint_state_controller],
                 )
             ),
             RegisterEventHandler(
                 event_handler=OnProcessExit(
-                    target_action=load_joint_state_broadcaster,
-                    on_exit=[load_diff_drive_base_controller],
+                    target_action=load_joint_state_controller,
+                    on_exit=[load_joint_trajectory_controller],
                 )
             ),
-            RegisterEventHandler(
-            event_handler=OnProcessExit(
-                target_action=load_diff_drive_base_controller,
-                on_exit=[
-                    load_soft_brush_controller,
-                    load_hard_brush_controller]
-               )
-           ),          
             relay_odom,
             relay_cmd_vel,
         ] + gazebo
