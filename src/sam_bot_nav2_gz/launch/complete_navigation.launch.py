@@ -41,6 +41,9 @@ def generate_launch_description():
 
     run_headless = LaunchConfiguration("run_headless")
     world_file = LaunchConfiguration("world_file")
+    
+    # NEW: Slam params configuration 
+    slam_params_file = LaunchConfiguration("slam_params_file")
 
     # Including launchfiles with execute process because i didn't find another way to wait for a certain messages befor starting the next launchfile
     bringup = ExecuteProcess(
@@ -57,12 +60,14 @@ def generate_launch_description():
             ),
             "use_rviz:=false",
             ["run_headless:=", run_headless],
-            "use_localization:=false",
+            "use_localization:=true",
             ["world_file:=", world_file]
         ],
         shell=False,
         output="screen",
     )
+    
+    # --- MODIFIED SLAM TOOLBOX ACTION ---
     toolbox = ExecuteProcess(
         name="launch_slam_toolbox",
         cmd=[
@@ -75,24 +80,33 @@ def generate_launch_description():
                     "online_async_launch.py",
                 ]
             ),
+            # PASS THE CUSTOM CONFIGURATION FILE HERE
+            ["params_file:=", slam_params_file]
         ],
         shell=False,
         output="screen",
     )
+    # ------------------------------------
+    
     waiting_toolbox = RegisterEventHandler(
-        OnProcessIO(
-            target_action=bringup,
-            on_stdout=on_matching_output(
-                diff_drive_loaded_message,
-                [
-                    LogInfo(
-                        msg="Diff drive controller loaded. Starting SLAM Toolbox..."
-                    ),
-                    toolbox,
-                ],
-            ),
-        )
+    OnProcessIO(
+        target_action=bringup,
+        on_stdout=on_matching_output(
+            diff_drive_loaded_message,
+            [
+                LogInfo(
+                    msg="Diff drive controller loaded. Waiting for EKF/TF to stabilize, then starting SLAM Toolbox..."
+                ),
+                # FIX: Add 1-second delay here to allow EKF to start publishing TF
+                TimerAction(
+                    period=1.0, 
+                    actions=[toolbox]
+                ),
+            ],
+        ),
     )
+)
+
 
     navigation = ExecuteProcess(
         name="launch_navigation",
@@ -130,7 +144,7 @@ def generate_launch_description():
                     LogInfo(msg="SLAM Toolbox loaded. Starting navigation..."),
                     # TODO Debug: Navigation fails to start if it's launched right after the slam_toolbox
                     TimerAction(
-                        period=20.0,
+                        period=1.0,
                         actions=[navigation],
                     ),
                     rviz_node,
@@ -150,6 +164,26 @@ def generate_launch_description():
             ),
         )
     )
+    room_navigation_node = Node(
+        package="room_navigation_node",
+        executable="room_navigation_node",
+        name="room_navigation_node",
+        output="screen",
+    )
+
+    cleaning_controller_node = Node(
+        package="cleaning_controller_node",
+        executable="cleaning_controller_node",
+        name="cleaning_controller_node",
+        output="screen",
+    )
+
+    flask_bridge_node = Node(
+        package="flask_bridge_node",
+        executable="flask_bridge_node",
+        name="flask_bridge_node",
+        output="screen",
+    )
 
     return launch.LaunchDescription(
         [
@@ -158,6 +192,18 @@ def generate_launch_description():
                 default_value=[FindPackageShare("sam_bot_nav2_gz"), "/config/nav2_params.yaml"],
                 description="Full path to the ROS2 parameters file to use for all launched nodes",
             ),
+            # --- ADDED SLAM PARAMS ARGUMENT ---
+            DeclareLaunchArgument(
+                "slam_params_file",
+                default_value=PathJoinSubstitution([
+                    FindPackageShare("sam_bot_nav2_gz"), 
+                    "config", # <--- Directory as separate item
+        	    "sam_bot_slam_params.yaml" 
+                    # Set a custom default name
+                ]),
+                description="Full path to the ROS2 parameters file to use for the slam_toolbox node"
+            ),
+            # ----------------------------------
             DeclareLaunchArgument(
                 name="rvizconfig",
                 default_value=[
@@ -179,5 +225,8 @@ def generate_launch_description():
             waiting_toolbox,
             waiting_navigation,
             waiting_success,
+            room_navigation_node,
+            cleaning_controller_node,
+            flask_bridge_node,
         ]
     )

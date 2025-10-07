@@ -117,10 +117,10 @@
 
 <include>
       <uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Bed</uri>
-      <pose>4 -4.2 0.05 0 0 3.14159</pose> </include>
+      <pose>4 -4.2 0.1 0 0 3.14159</pose> </include>
     <include>
       <uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/MetalCabinet</uri>
-      <pose>5.5 -5.2 0.05 0 0 3.14159</pose> </include>
+      <pose>5.5 -5.2 0.1 0 0 3.14159</pose> </include>
 
 
   
@@ -149,7 +149,7 @@
     
    <include>
       <uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/KitchenSink</uri>
-      <pose>6.8 6 0.4 0 0 -1.5708</pose> </include>
+      <pose>6.8 6 0.1 0 0 -1.5708</pose> </include>
     <include>
       <uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Dining Table</uri>
       <pose>4.5 5.1 0.1 0 0 0</pose> </include>
@@ -191,7 +191,7 @@
 
      <include>
       <uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Toilet</uri>
-      <pose>0 4.5 0.4 0 0 3.14159</pose> </include>
+      <pose>0 4.5 0.1 0 0 3.14159</pose> </include>
     <include>
       <uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/BathroomSink</uri>
       <pose>0.4 3 0.7 0 0 -1.5708</pose> </include>
@@ -222,10 +222,10 @@
 
   <include>
       <uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Sofa</uri>
-      <pose>-2.1 -2.2 0.4 0 0 3.14159</pose> </include>
+      <pose>-2.1 -2.2 0.1 0 0 3.14159</pose> </include>
     <include>
       <uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/CoffeeTable</uri>
-      <pose>-4 -3 0.4 0 0 0</pose> </include>
+      <pose>-4 -3 0.1 0 0 0</pose> </include>
     
 <!-- Debug Box
     <model name="debug_box">

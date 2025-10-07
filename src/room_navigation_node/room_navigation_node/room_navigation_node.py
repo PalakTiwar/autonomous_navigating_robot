@@ -6,6 +6,7 @@ from geometry_msgs.msg import PoseStamped
 from nav2_msgs.action import NavigateToPose # Import the Nav2 action type
 from rclpy.action import ActionClient      # Import ActionClient
 import sys
+from action_msgs.msg import GoalStatus # Import GoalStatus for result checking
 
 class RoomNavigationNode(Node):
     def __init__(self):
@@ -14,6 +15,10 @@ class RoomNavigationNode(Node):
 
         # Initialize the ActionClient for Nav2
         self._action_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
+        
+        # Add a publisher for navigation status
+        self.nav_status_publisher = self.create_publisher(String, '/nav2_status', 10)
+        
         self.get_logger().info('RoomNavigationNode initialized and ready to receive commands.')
         
 
@@ -32,15 +37,16 @@ class RoomNavigationNode(Node):
         pose.header.stamp = self.get_clock().now().to_msg() # Use current time
 
         room_coords = {
-            "bedroom": (4.0, -3.0),
-            "kitchen": (6.0, 4.0),
-            "living room": (-2.0, 4.0),
-            "bathroom": (-4.0, -3.0)
+            "bedroom": (4.0, -3.0, 0.0, 1.0),            # Facing 0 degrees
+            "kitchen": (5.9928, 4.0, 0.707, 0.707),      # Facing 90 degrees (North)
+            "living room": (-4.0000, -2.9998, 1.0, 0.0), # Facing 180 degrees (West)
+            "bathroom": (-2.0100, 4.0227, -0.707, 0.707) # Facing -90 degrees (South)
         }
         if room_name in room_coords:
             pose.pose.position.x = room_coords[room_name][0]
             pose.pose.position.y = room_coords[room_name][1]
-            pose.pose.orientation.w = 1.0 # Default orientation (no rotation)
+            pose.pose.orientation.z = room_coords[room_name][2]
+            pose.pose.orientation.w = room_coords[room_name][3]
             return pose
         return None
 
@@ -77,10 +83,13 @@ class RoomNavigationNode(Node):
     def get_result_callback(self, future):
         result = future.result().result
         status = future.result().status
-        # Check action_msgs.msg.GoalStatus for status codes
-        from action_msgs.msg import GoalStatus
+        
         if status == GoalStatus.STATUS_SUCCEEDED:
             self.get_logger().info('Goal succeeded! Robot reached destination.')
+            # Publish "reached" message to cleaning_controller_node
+            status_msg = String()
+            status_msg.data = "reached"
+            self.nav_status_publisher.publish(status_msg)
         else:
             self.get_logger().info(f'Goal failed with status: {status}')
 

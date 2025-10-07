@@ -4,6 +4,7 @@ from launch.actions import (
     DeclareLaunchArgument,
     RegisterEventHandler,
     SetEnvironmentVariable,
+    LogInfo, # Added for logging the EKF start
 )
 from launch.conditions import IfCondition
 from launch.event_handlers import OnProcessExit
@@ -14,7 +15,6 @@ from launch.substitutions import (
     NotSubstitution,
     AndSubstitution,
 )
-from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 import launch_ros
@@ -39,7 +39,6 @@ def generate_launch_description():
     run_headless = LaunchConfiguration("run_headless")
     world_file_name = LaunchConfiguration("world_file")
     gz_models_path = ":".join([pkg_share, os.path.join(pkg_share, "models")])
-    #gz_models_path = os.path.join(pkg_share, "models")
     world_path = PathJoinSubstitution([pkg_share, "world", world_file_name])
 
     robot_state_publisher_node = Node(
@@ -59,8 +58,9 @@ def generate_launch_description():
         arguments=["-d", LaunchConfiguration("rvizconfig")],
     )
 
-    # Localize using odometry and IMU data. 
-    # It can be turned off because the navigation stack uses AMCL with lidar data for localization
+    # Localize using odometry and IMU data.
+    # NOTE: This node is DEFINED here but LAUNCHED later via an event handler
+    # to ensure the diff_drive_base_controller is active first.
     robot_localization_node = Node(
         condition=launch.conditions.IfCondition(use_localization),
         package="robot_localization",
@@ -73,16 +73,13 @@ def generate_launch_description():
         ],
     )
 
-    # gazebo have to be executed with shell=False, or test_launch won't terminate it
-    #   see: https://github.com/ros2/launch/issues/545
-    # This code is form taken ros_gz_sim and modified to work with shell=False
-    #   see: https://github.com/gazebosim/ros_gz/blob/ros2/ros_gz_sim/launch/gz_sim.launch.py.in
+    # Gazebo/Ignition execution setup (remains unchanged)
     gz_env = {'GZ_SIM_SYSTEM_PLUGIN_PATH':
-           ':'.join([os.environ.get('GZ_SIM_SYSTEM_PLUGIN_PATH', default=''),
-                     os.environ.get('LD_LIBRARY_PATH', default='')]),
-           'IGN_GAZEBO_SYSTEM_PLUGIN_PATH':  # TODO(CH3): To support pre-garden. Deprecated.
-                      ':'.join([os.environ.get('IGN_GAZEBO_SYSTEM_PLUGIN_PATH', default=''),
-                                os.environ.get('LD_LIBRARY_PATH', default='')])}
+              ':'.join([os.environ.get('GZ_SIM_SYSTEM_PLUGIN_PATH', default=''),
+                        os.environ.get('LD_LIBRARY_PATH', default='')]),
+              'IGN_GAZEBO_SYSTEM_PLUGIN_PATH':
+                        ':'.join([os.environ.get('IGN_GAZEBO_SYSTEM_PLUGIN_PATH', default=''),
+                                  os.environ.get('LD_LIBRARY_PATH', default='')])}
     gazebo = [
         ExecuteProcess(
             condition=launch.conditions.IfCondition(run_headless),
@@ -105,17 +102,11 @@ def generate_launch_description():
         executable="create",
         output="screen",
         arguments=[
-            "-name",
-            "sam_bot",
-            "-topic",
-            "robot_description",
-            "-z",
-            "1.0",
-            "-x",
-            "-2.0",
-            "--ros-args",
-            "--log-level",
-            log_level,
+            "-name", "sam_bot",
+            "-topic", "robot_description",
+            "-z", "1.0",
+            "-x", "-2.0",
+            "--ros-args", "--log-level", log_level,
         ],
         parameters=[{"use_sim_time": use_sim_time}],
     )
@@ -129,21 +120,17 @@ def generate_launch_description():
             "/sky_cam@sensor_msgs/msg/Image@ignition.msgs.Image",
             "/robot_cam@sensor_msgs/msg/Image@ignition.msgs.Image",
             "/camera_info@sensor_msgs/msg/CameraInfo@ignition.msgs.CameraInfo",
-            # Clock message is necessary for the diff_drive_controller to accept commands https://github.com/ros-controls/gz_ros2_control/issues/106
             "/clock@rosgraph_msgs/msg/Clock[ignition.msgs.Clock",
         ],
         output="screen",
+        parameters=[{"use_sim_time": use_sim_time}],
     )
 
     load_joint_state_controller = ExecuteProcess(
         name="activate_joint_state_broadcaster",
         cmd=[
-            "ros2",
-            "control",
-            "load_controller",
-            "--set-state",
-            "active",
-            "joint_state_broadcaster",
+            "ros2", "control", "load_controller",
+            "--set-state", "active", "joint_state_broadcaster",
         ],
         shell=False,
         output="screen",
@@ -152,12 +139,8 @@ def generate_launch_description():
     load_joint_trajectory_controller = ExecuteProcess(
         name="activate_diff_drive_base_controller",
         cmd=[
-            "ros2",
-            "control",
-            "load_controller",
-            "--set-state",
-            "active",
-            "diff_drive_base_controller",
+            "ros2", "control", "load_controller",
+            "--set-state", "active", "diff_drive_base_controller",
         ],
         shell=False,
         output="screen",
@@ -188,6 +171,40 @@ def generate_launch_description():
         ],
         output="screen",
     )
+    
+    # ----------------------------------------------------------------------
+    # EVENT HANDLERS FOR SEQUENTIAL STARTUP (THE FIX)
+    # ----------------------------------------------------------------------
+
+    # 1. Spawn entity finishes -> Load joint state controller
+    handler_1 = RegisterEventHandler(
+        event_handler=OnProcessExit(
+            target_action=spawn_entity,
+            on_exit=[load_joint_state_controller],
+        )
+    )
+
+    # 2. Joint state controller finishes -> Load diff drive controller
+    handler_2 = RegisterEventHandler(
+        event_handler=OnProcessExit(
+            target_action=load_joint_state_controller,
+            on_exit=[load_joint_trajectory_controller],
+        )
+    )
+    
+    # 3. Diff drive controller finishes -> START EKF NODE
+    # This ensures the /odom topic is active before the EKF starts requesting TF transforms.
+    handler_3 = RegisterEventHandler(
+        event_handler=OnProcessExit(
+            target_action=load_joint_trajectory_controller,
+            on_exit=[
+                LogInfo(msg='Controller loaded. Starting EKF for odom->base_footprint TF.'),
+                robot_localization_node # <-- LAUNCH EKF HERE
+            ],
+        )
+    )
+    
+    # ----------------------------------------------------------------------
 
     return launch.LaunchDescription(
         [
@@ -195,73 +212,31 @@ def generate_launch_description():
                 name="IGN_GAZEBO_RESOURCE_PATH",
                 value=gz_models_path,
             ),
-            DeclareLaunchArgument(
-                name="model",
-                default_value=default_model_path,
-                description="Absolute path to robot urdf file",
-            ),
-            DeclareLaunchArgument(
-                name="use_rviz",
-                default_value="True",
-                description="Start RViz",
-            ),
-            DeclareLaunchArgument(
-                name="run_headless",
-                default_value="False",
-                description="Start GZ in hedless mode and don't start RViz (overrides use_rviz)",
-            ),
-            DeclareLaunchArgument(
-                name="world_file",
-                default_value="empty.sdf",
-            ),
-            DeclareLaunchArgument(
-                name="rvizconfig",
-                default_value=default_rviz_config_path,
-                description="Absolute path to rviz config file",
-            ),
-            DeclareLaunchArgument(
-                name="use_sim_time",
-                default_value="True",
-                description="Flag to enable use_sim_time",
-            ),
-            DeclareLaunchArgument(
-                name="use_localization",
-                default_value="True",
-                description="Use EKF to estimagte odom->base_link transform from IMU + wheel odometry",
-            ),
-            DeclareLaunchArgument(
-                "gz_verbosity",
-                default_value="3",
-                description="Verbosity level for Ignition Gazebo (0~4).",
-            ),
-            DeclareLaunchArgument(
-                "gz_args",
-                default_value="",
-                description="Extra args for Gazebo (ie. '-s' for running headless)",
-            ),
-            DeclareLaunchArgument(
-                name="log_level",
-                default_value="warn",
-                description="The level of logging that is applied to all ROS 2 nodes launched by this script.",
-            ),
-            bridge,
+            # Arguments
+            DeclareLaunchArgument(name="model", default_value=default_model_path, description="Absolute path to robot urdf file"),
+            DeclareLaunchArgument(name="use_rviz", default_value="True", description="Start RViz"),
+            DeclareLaunchArgument(name="run_headless", default_value="False", description="Start GZ in hedless mode and don't start RViz (overrides use_rviz)"),
+            DeclareLaunchArgument(name="world_file", default_value="empty.sdf"),
+            DeclareLaunchArgument(name="rvizconfig", default_value=default_rviz_config_path, description="Absolute path to rviz config file"),
+            DeclareLaunchArgument(name="use_sim_time", default_value="True", description="Flag to enable use_sim_time"),
+            DeclareLaunchArgument(name="use_localization", default_value="True", description="Use EKF to estimagte odom->base_link transform from IMU + wheel odometry"),
+            DeclareLaunchArgument("gz_verbosity", default_value="3", description="Verbosity level for Ignition Gazebo (0~4)."),
+            DeclareLaunchArgument("gz_args", default_value="", description="Extra args for Gazebo (ie. '-s' for running headless)"),
+            DeclareLaunchArgument(name="log_level", default_value="warn", description="The level of logging that is applied to all ROS 2 nodes launched by this script."),
+            
+            # Independent Nodes (Start Immediately)
+            bridge, # Includes the fix: use_sim_time
             robot_state_publisher_node,
             spawn_entity,
-            robot_localization_node,
             rviz_node,
-            RegisterEventHandler(
-                event_handler=OnProcessExit(
-                    target_action=spawn_entity,
-                    on_exit=[load_joint_state_controller],
-                )
-            ),
-            RegisterEventHandler(
-                event_handler=OnProcessExit(
-                    target_action=load_joint_state_controller,
-                    on_exit=[load_joint_trajectory_controller],
-                )
-            ),
             relay_odom,
             relay_cmd_vel,
+            
+            # Event Handlers (Define the startup sequence)
+            handler_1,
+            handler_2,
+            handler_3, # New handler that starts EKF
+            
+            # Gazebo Process
         ] + gazebo
     )

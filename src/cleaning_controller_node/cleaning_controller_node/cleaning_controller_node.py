@@ -12,16 +12,16 @@ class CleaningControllerNode(Node):
         self.clean_pub = self.create_publisher(String, '/cleaning_complete', 10)
 
 
-def status_callback(self, msg):
-    if msg.data == "reached":
-        self.get_logger().info("Starting cleaning...")
-        start = time.time()
-        time.sleep(5)  # Simulate cleaning
-        duration = int(time.time() - start)
-        done_msg = String()
-        done_msg.data = f"cleaning_done,{duration}"
-        self.clean_pub.publish(done_msg)
-        self.get_logger().info(f"Cleaning complete in {duration} sec")
+    def status_callback(self, msg):
+        if msg.data == "reached":
+            self.get_logger().info("Starting cleaning...")
+            start = time.time()
+            time.sleep(5)  # Simulate cleaning
+            duration = int(time.time() - start)
+            done_msg = String()
+            done_msg.data = f"cleaning_done,{duration}"
+            self.clean_pub.publish(done_msg)
+            self.get_logger().info(f"Cleaning complete in {duration} sec")
 
 def main(args=None):
     rclpy.init(args=args)
